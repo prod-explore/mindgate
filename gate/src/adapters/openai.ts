@@ -2,7 +2,7 @@ import { HubError } from '../errors.js';
 import type { DiscoveredModel } from '../store/models.js';
 import type { ModelFields, Support } from '../types.js';
 import { finiteNumber, guessKind, isPlainObject } from '../util.js';
-import { fetchJson, readSse, send, upstreamError, type ProviderRuntime } from '../upstream.js';
+import { fetchJson, readSse, send, streamError, upstreamError, type ProviderRuntime } from '../upstream.js';
 import { authHeaders, joinUrl } from './common.js';
 import { adaptRequestForGemini, isGeminiEndpoint } from './gemini.js';
 import type { Adapter, ChatCall, ChatResult, Json, StreamItem } from './types.js';
@@ -83,16 +83,7 @@ async function* streamEvents(res: Awaited<ReturnType<typeof send>>, call: ChatCa
     } catch {
       continue; // a malformed line is not worth failing a whole answer for
     }
-    if (isPlainObject(chunk['error'])) {
-      const e = chunk['error'] as Json;
-      throw new HubError({
-        status: 502,
-        code: 'upstream_error',
-        message: `${provider}: ${typeof e['message'] === 'string' ? e['message'] : 'the upstream reported an error mid-answer'}`,
-        extra: { provider, model: call.model.upstreamId },
-        fallback: true,
-      });
-    }
+    if (isPlainObject(chunk['error'])) throw streamError(chunk['error'], provider, call.model.upstreamId);
     normalizeChunk(chunk);
     if (Array.isArray(chunk['choices']) && chunk['choices'].some((c: Json) => c?.finish_reason)) sawFinish = true;
     yield { kind: 'chunk', chunk };

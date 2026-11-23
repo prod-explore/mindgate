@@ -34,7 +34,7 @@ Compatible with OpenAI Chat Completions, including `stream: true`, tools (`tools
 
 The response (not the stream) also has a `mindgate` object: `{ requested, model, provider, attempts: [{model, outcome}], usage_estimated? }` (`attempts` has one entry: the hub tries one model). `model` in the body is always the canonical identifier `provider/model`.
 
-Streaming: `stream_options.include_usage` works as in OpenAI (the hub asks the provider for usage itself, to count it, but shows it only when the client asked). When an answer takes long, comments `: waiting for the model` appear in the stream. An error after the stream has started arrives as a `data: {"error": …}` event and `data: [DONE]` (the HTTP status has already been sent by then).
+Streaming: `stream_options.include_usage` works as in OpenAI (the hub asks the provider for usage itself, to count it, but shows it only when the client asked). When an answer takes long, comments `: waiting for the model` appear in the stream (clients should treat them as liveness, not as content; they can arrive many minutes before the first token, see [01 - Hub](01-gate.md#models-that-think-for-minutes-heartbeats-and-the-first-byte)). An error after the stream has started arrives as a `data: {"error": …}` event and `data: [DONE]` (the HTTP status has already been sent by then).
 
 ### `POST /v1/embeddings`
 

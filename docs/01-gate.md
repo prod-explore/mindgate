@@ -132,6 +132,17 @@ A free tier allows a handful of requests and tokens per minute and a number per 
 
 **Daily quota.** A `429` is told apart from a per-minute limit by the shape of the body, not by whose it is: a `google.rpc.QuotaFailure` violation whose `quotaId` or `quotaMetric` contains `PerDay`, or a `retryDelay` longer than 10 minutes, means the day's quota is used up. The client gets `429 upstream_quota_exhausted` with `reset_at` — the next midnight in `America/Los_Angeles`, when Google resets its daily quotas, daylight-saving time included — and `Retry-After` pointing at it. When the provider gives a retry delay only in the body, the hub adds it as the `Retry-After` header and as `retry_after_s` in the error (a header the provider sends itself wins).
 
+### Models that think for minutes: heartbeats and the first byte
+
+Some models (a subscription wrapper in front of a large prompt and a high thinking level) say nothing for minutes and then answer. The chain has to tell that apart from a hung upstream without raising any limit to "forever":
+
+- **The hub's own heartbeat.** A streaming request that has produced nothing after `MINDGATE_KEEPALIVE_AFTER_MS` gets the status line `200` and an SSE comment (`: waiting for the model`), repeated whenever the stream has been quiet for `MINDGATE_KEEPALIVE_INTERVAL_MS`. It runs during everything the hub does before the answer: waking a machine, the queue, a provider's pace, a retry wait and the upstream's own thinking. A failure that comes sooner than that is still a plain HTTP error with its own status.
+- **The upstream's heartbeats are only liveness.** An SSE comment from the upstream (the agy bridge sends `: keep-alive` every 15 s) resets the hub's idle timer for that provider (`idle_timeout_ms`, `MINDGATE_IDLE_TIMEOUT_MS`), so a model that is alive can think for as long as the bridge's own time limit allows; silence for the idle time is `upstream_timeout`. A comment does not count as the first byte of the answer and is not forwarded before it (the hub's own heartbeat is what the client sees).
+- **What counts as the first byte.** The first chunk that carries text, reasoning, a tool call, a finish reason or usage. The opening chunk some upstreams send first (`delta: {"role": "assistant", "content": ""}`) is held back and goes out in front of the first real chunk. Until then nothing of the answer has reached the client, so a failure is still retried (see below) and carries `"fallback": true`, even though the stream and its heartbeats are already open.
+- **Errors inside the upstream's stream.** Once an upstream has sent its status line it can only report a failure as `data: {"error": {...}}`. The hub reads such an event by its `code`/`type`, exactly as it reads the HTTP status of the same failure: `budget_exhausted` is `upstream_quota_exhausted` (with `reset_at` and `Retry-After` when the event has `reset_at` / `retry_after_s`), `rate_limited` is `upstream_rate_limited`, `upstream_timeout` is `upstream_timeout`, `upstream_unavailable` is `upstream_overloaded`, a context-length error stays a `400` that no other model is asked to repeat. So the retry rules below apply to them too.
+
+The client's own idle limit (EverythingApp: `FIRST_BYTE_TIMEOUT_S`, default 90 s) is therefore fed by the hub's heartbeat, whatever the upstream does.
+
 ### A machine that sleeps (Wake-on-LAN)
 
 A provider with `node` set is a computer the hub wakes:
@@ -209,7 +220,7 @@ server {
 | `MINDGATE_PACING_MAX_WAIT_MS` | `120000` | the longest a request waits for its turn at a provider with `rpm`/`tpm`, when `MINDGATE_QUEUE_TIMEOUT_MS` is not set (`0` = no limit); then `503 pacing_timeout` |
 | `MINDGATE_LOG_RETENTION_DAYS` | `30` | how long the request log is kept |
 | `MINDGATE_LOG_LEVEL` | `info` | the process log level |
-| `MINDGATE_KEEPALIVE_AFTER_MS`, `…_INTERVAL_MS` | `10000` | SSE comments during a long wait |
+| `MINDGATE_KEEPALIVE_AFTER_MS`, `…_INTERVAL_MS` | `10000` | SSE comments during a long wait (the hub's own heartbeat, see [above](#models-that-think-for-minutes-heartbeats-and-the-first-byte)) |
 | `MINDGATE_FIRST_BYTE_TIMEOUT_MS`, `MINDGATE_IDLE_TIMEOUT_MS` | `300000`, `120000` | the default provider time limits (overridable per provider) |
 | `MINDGATE_SYNC_INTERVAL_HOURS` | `24` | how often the model lists are refreshed |
 | `MINDGATE_PANEL_DIR` | `panel/dist` next to `gate/` (`/app/panel` in Docker) | where the hub serves the panel from at `/admin/`; an empty value disables the panel |

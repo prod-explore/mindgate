@@ -129,6 +129,20 @@ function sniffOutputChars(chunk: Json): number {
   return n;
 }
 
+/**
+ * A chunk that only announces the answer: no text, no reasoning, no tool call, no finish reason, no usage. Upstreams open a stream
+ * with one (`{ role: 'assistant', content: '' }`); it is not the first byte of the answer.
+ */
+export function isPreamble(chunk: Json): boolean {
+  if (chunk['usage'] || !Array.isArray(chunk['choices']) || chunk['choices'].length === 0) return false;
+  return (chunk['choices'] as Json[]).every(choice => {
+    if (!isPlainObject(choice) || choice['finish_reason']) return false;
+    const delta = choice['delta'];
+    if (!isPlainObject(delta)) return false;
+    return Object.entries(delta).every(([k, v]) => k === 'role' || v === null || v === '' || (Array.isArray(v) && v.length === 0));
+  });
+}
+
 /** The same count for a whole (non-streamed) completion. */
 function completionChars(json: Json): number {
   let n = 0;
@@ -403,10 +417,19 @@ class RequestRun {
     const { sink } = this;
     const it = events[Symbol.asyncIterator]();
     try {
+      // The answer has started with the first chunk that carries something: a heartbeat comment, or the opening chunk some
+      // upstreams send (`delta: { role: 'assistant', content: '' }`), says the upstream is alive and nothing more. Those are held
+      // back (the hub's own keep-alive already holds the connection) so that a failure after them can still be retried or handed to
+      // another model, and go out in front of the first real chunk.
+      const preamble: Json[] = [];
       let first: IteratorResult<StreamItem, void>;
-      do {
+      for (;;) {
         first = await it.next();
-      } while (!first.done && first.value.kind === 'comment');
+        if (first.done) break;
+        if (first.value.kind === 'comment') continue;
+        if (!isPreamble(first.value.chunk)) break;
+        preamble.push(first.value.chunk);
+      }
       if (first.done) {
         throw new HubError({ status: 502, code: 'upstream_empty_response', message: `"${c.provider.name}" ended the answer without saying anything`, extra: { provider: c.provider.id }, fallback: true });
       }
@@ -415,6 +438,7 @@ class RequestRun {
       sink.startSse(this.responseHeaders(c));
 
       const tally = { outChars: 0, reported: null as Usage | null, usageSent: false };
+      for (const held of preamble) await this.relayItem(c, { kind: 'chunk', chunk: held }, tally);
       await this.relayItem(c, first.value, tally);
       for (;;) {
         const next = await it.next();

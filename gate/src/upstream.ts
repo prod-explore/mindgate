@@ -307,6 +307,40 @@ export async function upstreamError(res: Res, provider: string, model: string, n
   return new HubError({ status: 502, code: 'upstream_error', message: detail, extra, fallback: true });
 }
 
+/**
+ * The hub's error for an `{ "error": {...} }` event that arrives inside an event stream. Once an upstream has started its
+ * stream (a keep-alive is enough) it can no longer use an HTTP status, so a wrapper that answers 429 `budget_exhausted`
+ * before the first heartbeat answers the same failure as an event after it. The code decides, exactly as the status does in
+ * upstreamError: a used-up quota is not retried, "not now" and a timeout are, a rejected request is not passed on to another model.
+ */
+export function streamError(raw: unknown, provider: string, model: string): HubError {
+  const o = (typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  const message = typeof o['message'] === 'string' && o['message'] ? o['message'] : 'the upstream reported an error mid-answer';
+  const type = typeof o['type'] === 'string' ? o['type'] : '';
+  const code = (typeof o['code'] === 'string' ? o['code'] : type).toLowerCase();
+  const detail = `${provider}: ${message}`;
+  const extra = { provider, model };
+  const wait = typeof o['retry_after_s'] === 'number' && Number.isFinite(o['retry_after_s']) && o['retry_after_s'] > 0 ? String(Math.ceil(o['retry_after_s'])) : undefined;
+  const headers = wait ? { headers: { 'Retry-After': wait } } : {};
+  if (QUOTA_CODES.has(code) || code === 'upstream_quota_exhausted') {
+    const at = typeof o['reset_at'] === 'string' && !Number.isNaN(Date.parse(o['reset_at'])) ? new Date(o['reset_at']).toISOString() : undefined;
+    return new HubError({ status: 429, code: 'upstream_quota_exhausted', message: detail, extra: { ...extra, ...(at ? { reset_at: at } : {}) }, fallback: true, ...headers });
+  }
+  if (/^(upstream_)?rate_?limit/.test(code) || type === 'rate_limit_error') {
+    return new HubError({ status: 429, code: 'upstream_rate_limited', message: detail, extra, fallback: true, ...headers });
+  }
+  if (/timeout|timed_out/.test(code)) return new HubError({ status: 504, code: 'upstream_timeout', message: detail, extra, fallback: true });
+  if (/overload|unavailable/.test(code)) return new HubError({ status: 503, code: 'upstream_overloaded', message: detail, extra, fallback: true, ...headers });
+  if (/authentication|unauthenticated|auth_failed|invalid_api_key/.test(code)) {
+    return new HubError({ status: 502, code: 'upstream_auth_failed', message: `${provider} rejected the credentials stored for it (${message})`, extra, fallback: true });
+  }
+  if (/context_length|invalid_|unsupported_|bad_request/.test(code)) {
+    const safe = /^[a-z0-9_.-]{3,64}$/.test(code) ? code : 'upstream_bad_request';
+    return new HubError({ status: 400, code: safe, message: detail, extra });
+  }
+  return new HubError({ status: 502, code: 'upstream_error', message: detail, extra, fallback: true });
+}
+
 /** A request/response round trip with a JSON body, under one deadline for the whole exchange. */
 export async function fetchJson(provider: ProviderRecord, url: string, opts: FetchOptions, model: string): Promise<{ json: unknown; res: Res }> {
   const res = await send(provider, url, opts);
