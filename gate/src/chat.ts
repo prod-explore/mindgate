@@ -304,12 +304,16 @@ class RequestRun {
     const budgetMs = this.hub.config.upstreamRetryMs;
     let deadline = 0;
     for (let retried = 0; ; retried++) {
+      const callStart = Date.now();
       try {
         await this.callWithWake(c);
         return;
       } catch (e) {
         if (budgetMs === 0 || !isHubError(e) || this.sink.contentStarted || this.ac.signal.aborted) throw e;
         const now = Date.now();
+        // A timeout that already lasted at least the retry budget (for example a 300 s first-byte timeout) is not tried
+        // again, so a hung upstream fails fast instead of doubling the wait. Short timeouts still get retried.
+        if (e.code === 'upstream_timeout' && now - callStart >= budgetMs) throw e;
         if (retried === 0) deadline = now + budgetMs;
         const delay = retryDelayMs(e, retried, deadline - now);
         if (delay === null) throw e;

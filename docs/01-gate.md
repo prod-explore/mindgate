@@ -222,7 +222,7 @@ server {
 | `MINDGATE_LOG_LEVEL` | `info` | the process log level |
 | `MINDGATE_KEEPALIVE_AFTER_MS`, `…_INTERVAL_MS` | `10000` | SSE comments during a long wait (the hub's own heartbeat, see [above](#models-that-think-for-minutes-heartbeats-and-the-first-byte)) |
 | `MINDGATE_FIRST_BYTE_TIMEOUT_MS`, `MINDGATE_IDLE_TIMEOUT_MS` | `300000`, `120000` | the default provider time limits (overridable per provider) |
-| `MINDGATE_SYNC_INTERVAL_HOURS` | `24` | how often the model lists are refreshed |
+| `MINDGATE_SYNC_INTERVAL_HOURS` | `6` | how often the model lists are refreshed |
 | `MINDGATE_PANEL_DIR` | `panel/dist` next to `gate/` (`/app/panel` in Docker) | where the hub serves the panel from at `/admin/`; an empty value disables the panel |
 | `MINDGATE_ALLOW_WEAK_SECRETS` | `false` | for local tests only: a weak secret becomes a warning |
 

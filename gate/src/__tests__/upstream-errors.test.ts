@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Response } from 'undici';
-import { quotaDetails, upstreamError } from '../upstream.js';
+import { quotaDetails, streamError, upstreamError } from '../upstream.js';
 
 const answer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   upstreamError(new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers }) as never, 'gemini', 'flash-lite', new Date('2026-07-01T10:00:00Z'));
@@ -118,5 +118,108 @@ describe('upstreamError for 503', () => {
   it('passes the upstream\'s Retry-After on', async () => {
     assert.equal((await answer(503, { error: { message: 'busy' } }, { 'Retry-After': '3' })).headers['Retry-After'], '3');
     assert.equal((await answer(529, { error: { message: 'busy' } })).headers['Retry-After'], undefined);
+  });
+});
+
+describe('context-limit fields', () => {
+  it('preserves limit_tokens, limit_bytes and received_bytes on HTTP 400/413/422 errors', async () => {
+    const e400 = await answer(400, {
+      error: {
+        code: 'context_length_exceeded',
+        message: 'Prompt exceeds model context limit',
+        limit_tokens: 128_000,
+        limit_bytes: 512_000,
+        received_bytes: 600_000,
+      },
+    });
+    assert.equal(e400.status, 400);
+    assert.equal(e400.code, 'context_length_exceeded');
+    assert.equal(e400.fallback, false);
+    assert.equal(e400.extra['limit_tokens'], 128_000);
+    assert.equal(e400.extra['limit_bytes'], 512_000);
+    assert.equal(e400.extra['received_bytes'], 600_000);
+    assert.equal(e400.payload().error['limit_tokens'], 128_000);
+    assert.equal(e400.payload().error['limit_bytes'], 512_000);
+    assert.equal(e400.payload().error['received_bytes'], 600_000);
+
+    const e413 = await answer(413, { code: 'context_length_exceeded', message: 'too large', limit_bytes: 100_000, received_bytes: 150_000 });
+    assert.equal(e413.status, 413);
+    assert.equal(e413.extra['limit_bytes'], 100_000);
+    assert.equal(e413.extra['received_bytes'], 150_000);
+    assert.equal(e413.extra['limit_tokens'], undefined);
+
+    const e422 = await answer(422, { error: { code: 'context_length_exceeded', message: 'too long', limit_tokens: 64_000 } });
+    assert.equal(e422.status, 400);
+    assert.equal(e422.extra['limit_tokens'], 64_000);
+
+    const plain = await answer(400, 'plain text error');
+    assert.equal(plain.code, 'upstream_bad_request');
+    assert.equal(plain.extra['limit_tokens'], undefined);
+  });
+
+  it('preserves limit_tokens, limit_bytes and received_bytes on streamError context_length_exceeded events', () => {
+    const e = streamError(
+      {
+        code: 'context_length_exceeded',
+        message: 'Prompt exceeds model context limit',
+        limit_tokens: 100_000,
+        limit_bytes: 400_000,
+        received_bytes: 520_000,
+      },
+      'agy',
+      'claude',
+    );
+    assert.equal(e.status, 400);
+    assert.equal(e.code, 'context_length_exceeded');
+    assert.equal(e.fallback, false);
+    assert.equal(e.extra['limit_tokens'], 100_000);
+    assert.equal(e.extra['limit_bytes'], 400_000);
+    assert.equal(e.extra['received_bytes'], 520_000);
+    assert.equal(e.payload().error['limit_tokens'], 100_000);
+    assert.equal(e.payload().error['limit_bytes'], 400_000);
+    assert.equal(e.payload().error['received_bytes'], 520_000);
+  });
+
+  it('ignores bogus, non-positive or non-numeric limit fields', async () => {
+    const httpBogus = await answer(400, {
+      error: {
+        code: 'context_length_exceeded',
+        message: 'too long',
+        limit_tokens: 0,
+        limit_bytes: -12,
+        received_bytes: '99999',
+      },
+    });
+    assert.equal(httpBogus.extra['limit_tokens'], undefined);
+    assert.equal(httpBogus.extra['limit_bytes'], undefined);
+    assert.equal(httpBogus.extra['received_bytes'], undefined);
+
+    const httpMixed = await answer(400, {
+      error: {
+        code: 'context_length_exceeded',
+        message: 'too long',
+        limit_tokens: 32_768,
+        limit_bytes: null,
+        received_bytes: 'nope',
+      },
+    });
+    assert.equal(httpMixed.extra['limit_tokens'], 32_768);
+    assert.equal(httpMixed.extra['limit_bytes'], undefined);
+    assert.equal(httpMixed.extra['received_bytes'], undefined);
+
+    const sseBogus = streamError(
+      {
+        code: 'context_length_exceeded',
+        message: 'too long',
+        limit_tokens: Number.NaN,
+        limit_bytes: Number.POSITIVE_INFINITY,
+        received_bytes: -1,
+      },
+      'agy',
+      'claude',
+    );
+    assert.equal(sseBogus.extra['limit_tokens'], undefined);
+    assert.equal(sseBogus.extra['limit_bytes'], undefined);
+    assert.equal(sseBogus.extra['received_bytes'], undefined);
   });
 });

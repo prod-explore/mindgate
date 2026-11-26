@@ -249,5 +249,6 @@ describe('configuration', () => {
     assert.equal(c.trustProxy, false);
     assert.equal(c.bodyLimitBytes, 20 * 1024 * 1024);
     assert.equal(c.logRetentionDays, 30);
+    assert.equal(c.syncIntervalHours, 6);
   });
 });

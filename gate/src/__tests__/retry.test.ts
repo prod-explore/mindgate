@@ -176,6 +176,26 @@ describe('the hub retries the same model before the first byte', () => {
     assert.deepEqual(r.json.mindgate.attempts.map((a: Json) => a.outcome), ['upstream_timeout', 'ok']);
   });
 
+  it('does not retry an upstream_timeout whose failed attempt already lasted at least upstreamRetryMs', async () => {
+    await boot(() => undefined, 1, { MINDGATE_UPSTREAM_RETRY_MS: '1200' }, { options: { firstByteTimeoutMs: 1500 } });
+    const t = Date.now();
+    const r = await ask();
+    assert.equal(r.status, 504);
+    assert.equal(r.json.error.code, 'upstream_timeout');
+    assert.equal(r.json.error.fallback, true);
+    assert.equal(chatCalls().length, 1, 'no second attempt after a timeout that already exceeded the retry budget');
+    assert.ok(Date.now() - t < 2500, 'failed fast instead of doubling the timeout');
+    assert.deepEqual(h!.hub.usage.recentLog({ limit: 1 })[0]!.attempts.map(a => a.outcome), ['upstream_timeout']);
+  });
+
+  it('still retries a short upstream_timeout that finishes within upstreamRetryMs', async () => {
+    await boot(() => undefined, 1, { MINDGATE_UPSTREAM_RETRY_MS: '2500' }, { options: { firstByteTimeoutMs: 1000 } });
+    const r = await ask();
+    assert.equal(r.status, 200);
+    assert.equal(chatCalls().length, 2);
+    assert.deepEqual(r.json.mindgate.attempts.map((a: Json) => a.outcome), ['upstream_timeout', 'ok']);
+  });
+
   it('never retries once the answer has started', async () => {
     let calls = 0;
     up = await openaiUpstream({

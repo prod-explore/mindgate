@@ -59,7 +59,7 @@ export class ModelSync {
   }
 
   start(intervalHours: number): void {
-    void this.syncAll({ onlyNeverSynced: true });
+    void this.syncAll();
     if (intervalHours <= 0 || this.timer) return;
     this.timer = setInterval(() => void this.syncAll(), intervalHours * 3_600_000);
     this.timer.unref();

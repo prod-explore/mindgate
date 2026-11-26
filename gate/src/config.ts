@@ -106,7 +106,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (m: strin
     pacingMaxWaitMs: int(env, 'MINDGATE_PACING_MAX_WAIT_MS', 120_000),
     keepaliveAfterMs: int(env, 'MINDGATE_KEEPALIVE_AFTER_MS', 10_000, 100),
     keepaliveIntervalMs: int(env, 'MINDGATE_KEEPALIVE_INTERVAL_MS', 10_000, 100),
-    syncIntervalHours: int(env, 'MINDGATE_SYNC_INTERVAL_HOURS', 24),
+    syncIntervalHours: int(env, 'MINDGATE_SYNC_INTERVAL_HOURS', 6),
     defaultFirstByteTimeoutMs: int(env, 'MINDGATE_FIRST_BYTE_TIMEOUT_MS', 300_000, 1000),
     defaultIdleTimeoutMs: int(env, 'MINDGATE_IDLE_TIMEOUT_MS', 120_000, 1000),
     // unset = the panel in this repository; empty = no panel at all

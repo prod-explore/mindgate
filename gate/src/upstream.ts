@@ -2,6 +2,7 @@ import { Agent, fetch } from 'undici';
 import { HubError } from './errors.js';
 import { nextDayStart } from './time.js';
 import type { ProviderRecord } from './types.js';
+import { isPlainObject } from './util.js';
 
 /**
  * Everything that talks HTTP to an upstream goes through here, so timeouts, abort handling and error mapping are
@@ -242,6 +243,21 @@ export function embeddedClientStatus(body: string): number | null {
   return TOOL_PARSE_ERROR.test(body) ? 400 : null;
 }
 
+/** Machine-readable size and context limits an upstream may attach to a rejected request. */
+const LIMIT_FIELDS = ['limit_tokens', 'limit_bytes', 'received_bytes'] as const;
+
+export function extractLimitFields(raw: unknown): Record<string, number> {
+  const top = Array.isArray(raw) ? raw[0] : raw;
+  if (!isPlainObject(top)) return {};
+  const o = isPlainObject(top['error']) ? top['error'] : top;
+  const out: Record<string, number> = {};
+  for (const k of LIMIT_FIELDS) {
+    const v = o[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+  }
+  return out;
+}
+
 /**
  * Turns a non-2xx upstream answer into the hub's error.
  *
@@ -302,7 +318,13 @@ export async function upstreamError(res: Res, provider: string, model: string, n
     // Keep the upstream's code when it has a recognisable one (context_length_exceeded, invalid_api_key...) so
     // clients can react to it as they would against the provider directly.
     const safe = code && /^[a-z0-9_.-]{3,64}$/.test(code) ? code : 'upstream_bad_request';
-    return new HubError({ status: s === 413 ? 413 : 400, code: safe, message: detail, extra });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    return new HubError({ status: s === 413 ? 413 : 400, code: safe, message: detail, extra: { ...extra, ...extractLimitFields(parsed) } });
   }
   return new HubError({ status: 502, code: 'upstream_error', message: detail, extra, fallback: true });
 }
@@ -336,7 +358,7 @@ export function streamError(raw: unknown, provider: string, model: string): HubE
   }
   if (/context_length|invalid_|unsupported_|bad_request/.test(code)) {
     const safe = /^[a-z0-9_.-]{3,64}$/.test(code) ? code : 'upstream_bad_request';
-    return new HubError({ status: 400, code: safe, message: detail, extra });
+    return new HubError({ status: 400, code: safe, message: detail, extra: { ...extra, ...extractLimitFields(o) } });
   }
   return new HubError({ status: 502, code: 'upstream_error', message: detail, extra, fallback: true });
 }
