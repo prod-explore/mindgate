@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { DUMMY_THOUGHT_SIGNATURE, adaptRequestForGemini, isGeminiEndpoint, sanitizeSchema } from '../adapters/gemini.js';
+import { DUMMY_THOUGHT_SIGNATURE, GEMINI_WINDOW_TOKENS, adaptRequestForGemini, applyGeminiWindow, isGeminiEndpoint, sanitizeSchema } from '../adapters/gemini.js';
+import type { DiscoveredModel } from '../store/models.js';
 import { embeddedClientStatus } from '../upstream.js';
 import { addProvider, openaiUpstream, sendJson, startHub, type TestHub, type Upstream } from './helpers.js';
 
@@ -47,6 +48,16 @@ describe('Gemini compatibility smoothing', () => {
     const real = { id: 'c1', type: 'function', function: { name: 'now', arguments: '{}' }, extra_content: { google: { thought_signature: 'REAL' } } };
     const out = adaptRequestForGemini({ messages: [{ role: 'assistant', tool_calls: [real] }] });
     assert.equal(out['messages'][0].tool_calls[0].extra_content.google.thought_signature, 'REAL');
+  });
+
+  it('gives Gemini chat models that report no window the 1M-token one, and nothing else', () => {
+    const model = (upstreamId: string, fields: DiscoveredModel['fields']): DiscoveredModel => ({ upstreamId, fields });
+    const apply = (m: DiscoveredModel): number | undefined => (applyGeminiWindow(m), m.fields.contextLength);
+    assert.equal(apply(model('gemini-flash-lite-latest', { kind: 'chat' })), GEMINI_WINDOW_TOKENS);
+    assert.equal(apply(model('gemini-3-pro-preview', { kind: 'chat' })), 1_048_576);
+    assert.equal(apply(model('gemini-2.5-flash', { kind: 'chat', contextLength: 65_536 })), 65_536, 'a reported figure is kept');
+    assert.equal(apply(model('gemma-3-27b-it', { kind: 'chat' })), undefined, 'Gemma is not a 1M model');
+    assert.equal(apply(model('gemini-embedding-001', { kind: 'embedding' })), undefined, 'only chat models');
   });
 });
 

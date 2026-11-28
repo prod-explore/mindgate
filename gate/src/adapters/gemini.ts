@@ -1,4 +1,5 @@
 import type { Json } from './types.js';
+import type { DiscoveredModel } from '../store/models.js';
 import { isPlainObject } from '../util.js';
 
 /**
@@ -50,6 +51,19 @@ export function sanitizeSchema(schema: unknown): Json | undefined {
 }
 
 const hasSignature = (call: Json): boolean => typeof call?.['extra_content']?.['google']?.['thought_signature'] === 'string';
+
+/** Gemini chat models with the 1M-token window (Gemma and the like have far less and are left alone). */
+const GEMINI_1M = /^gemini-(?:1\.5|2|3|4|flash|pro|exp|latest)/i;
+export const GEMINI_WINDOW_TOKENS = 1_048_576;
+
+/**
+ * Google's OpenAI-compatible /models says nothing about the context window, so clients cannot manage context and only learn the
+ * limit from a refusal. A Gemini chat model that reports none gets its documented 1M-token window; a reported figure is kept
+ * (and an owner override on the model wins over both).
+ */
+export function applyGeminiWindow(m: DiscoveredModel): void {
+  if (m.fields.contextLength === undefined && m.fields.kind === 'chat' && GEMINI_1M.test(m.upstreamId)) m.fields.contextLength = GEMINI_WINDOW_TOKENS;
+}
 
 /** A copy of the request body that Gemini's compatibility endpoint accepts. The client's own object is left alone. */
 export function adaptRequestForGemini(body: Json): Json {

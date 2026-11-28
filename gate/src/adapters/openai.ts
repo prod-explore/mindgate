@@ -4,7 +4,7 @@ import type { ModelFields, Support } from '../types.js';
 import { finiteNumber, guessKind, isPlainObject } from '../util.js';
 import { fetchJson, readSse, send, streamError, upstreamError, type ProviderRuntime } from '../upstream.js';
 import { authHeaders, joinUrl } from './common.js';
-import { adaptRequestForGemini, isGeminiEndpoint } from './gemini.js';
+import { adaptRequestForGemini, applyGeminiWindow, isGeminiEndpoint } from './gemini.js';
 import type { Adapter, ChatCall, ChatResult, Json, StreamItem } from './types.js';
 
 /**
@@ -196,9 +196,14 @@ async function listModels(rt: ProviderRuntime, signal: AbortSignal): Promise<Dis
   const list = Array.isArray(json) ? json : isPlainObject(json) ? ((json['data'] ?? json['models']) as unknown) : undefined;
   if (!Array.isArray(list)) throw new HubError({ status: 502, code: 'upstream_invalid_response', message: `Provider "${rt.record.id}" returned a model list in an unknown format`, extra: { provider: rt.record.id } });
   const out: DiscoveredModel[] = [];
+  const gemini = isGeminiEndpoint(rt.record.baseUrl);
   for (const entry of list) {
     const m = parseModelEntry(entry);
-    if (m) out.push(m);
+    if (!m) continue;
+    // Google's OpenAI-compatible /models says nothing about the window, so clients cannot manage context and only learn the limit
+    // from a refusal. Gemini chat models have a 1M-token window; an owner override on the model still wins.
+    if (gemini) applyGeminiWindow(m);
+    out.push(m);
   }
   return out;
 }
