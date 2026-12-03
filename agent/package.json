@@ -16,12 +16,12 @@
     "uninstall-service": "node uninstall-service.js"
   },
   "dependencies": {
-    "fastify": "^5.12.7",
+    "fastify": "^5.12.8",
     "pino": "^10.4.0",
-    "undici": "^8.12.3"
+    "undici": "^8.14.0"
   },
   "devDependencies": {
-    "@types/node": "^22.15.0",
+    "@types/node": "^22.20.7",
     "node-windows": "^1.0.0-beta.8",
     "typescript": "^5.8.3"
   }
